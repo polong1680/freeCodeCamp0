@@ -136,7 +136,13 @@ const ShowFrontEndProject = (props: ProjectProps) => {
 
   const blockNameTitle = `${t(
     `intro:${superBlock}.blocks.${block}.title`
-  )} - ${title}`;
+  )}: ${title}`;
+  const guideUrl = getGuideUrl({
+    forumTopicId,
+    title,
+    block,
+    superBlock
+  });
 
   return (
     <Hotkeys containerRef={container}>
@@ -169,7 +175,8 @@ const ShowFrontEndProject = (props: ProjectProps) => {
                 updateSolutionForm={updateSolutionFormValues}
               />
               <ProjectToolPanel
-                guideUrl={getGuideUrl({ forumTopicId, title })}
+                guideUrl={guideUrl}
+                forumTopicId={forumTopicId}
               />
               <br />
               <Spacer size='m' />
@@ -179,6 +186,7 @@ const ShowFrontEndProject = (props: ProjectProps) => {
               challengeTitle={title}
               challengeBlock={block}
               superBlock={superBlock}
+              guideUrl={guideUrl}
             />
           </Row>
         </Container>

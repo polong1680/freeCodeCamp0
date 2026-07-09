@@ -162,7 +162,13 @@ const ShowBackEnd = (props: BackEndProps) => {
 
   const blockNameTitle = `${t(
     `intro:${superBlock}.blocks.${block}.title`
-  )} - ${title}`;
+  )}: ${title}`;
+  const guideUrl = getGuideUrl({
+    forumTopicId,
+    title,
+    block,
+    superBlock
+  });
 
   return (
     <Hotkeys containerRef={container}>
@@ -194,7 +200,8 @@ const ShowBackEnd = (props: BackEndProps) => {
                 updateSolutionForm={updateSolutionFormValues}
               />
               <ProjectToolPanel
-                guideUrl={getGuideUrl({ forumTopicId, title })}
+                guideUrl={guideUrl}
+                forumTopicId={forumTopicId}
               />
               <br />
               <Output
@@ -214,6 +221,7 @@ const ShowBackEnd = (props: BackEndProps) => {
               challengeTitle={title}
               challengeBlock={block}
               superBlock={superBlock}
+              guideUrl={guideUrl}
             />
           </Row>
         </Container>
