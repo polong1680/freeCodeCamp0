@@ -147,7 +147,8 @@ describe('/daily-coding-challenge', () => {
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({
         ...todaysChallenge,
-        date: todaysChallenge.date.toISOString()
+        date: todaysChallenge.date.toISOString(),
+        originalReleaseDate: todaysChallenge.date.toISOString()
       });
     });
 
@@ -161,6 +162,74 @@ describe('/daily-coding-challenge', () => {
       expect(res.body).toEqual({
         type: 'error',
         message: 'Challenge not found.'
+      });
+    });
+
+    it('should return the same challenge for the same month/day a year later, with the requested date in the response', async () => {
+      const nextYearUtcMidnight = addDays(todayUtcMidnight, 365);
+      const nextYearDateParam = dateToDateParam(nextYearUtcMidnight);
+
+      // advance "now" to the requested date, so it isn't rejected as a future date
+      vi.setSystemTime(addDays(todayUsCentral, 365));
+
+      const res = await superRequest(
+        `/daily-coding-challenge/date/${nextYearDateParam}`,
+        {
+          method: 'GET'
+        }
+      ).send({});
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        ...todaysChallenge,
+        date: new Date(Date.UTC(2026, 9, 2)).toISOString(),
+        originalReleaseDate: todaysChallenge.date.toISOString()
+      });
+    });
+
+    it('should still return 404 for a genuinely future date, even if its month/day maps to an existing challenge', async () => {
+      const nextYearDateParam = dateToDateParam(addDays(todayUtcMidnight, 366));
+
+      const res = await superRequest(
+        `/daily-coding-challenge/date/${nextYearDateParam}`,
+        {
+          method: 'GET'
+        }
+      ).send({});
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({
+        type: 'error',
+        message: 'Challenge not found.'
+      });
+    });
+
+    it('should map Feb 29 to the Feb 28 challenge', async () => {
+      await fastifyTestInstance.prisma.dailyCodingChallenges.deleteMany();
+
+      const feb28UtcMidnight = new Date(Date.UTC(2026, 1, 28));
+      const feb28Challenge = {
+        ...todaysChallenge,
+        date: feb28UtcMidnight
+      };
+      await fastifyTestInstance.prisma.dailyCodingChallenges.createMany({
+        data: [feb28Challenge]
+      });
+
+      vi.setSystemTime(new Date(Date.UTC(2028, 1, 29, 6))); // 2028-02-29 is a leap day
+
+      const res = await superRequest(
+        '/daily-coding-challenge/date/2028-02-29',
+        {
+          method: 'GET'
+        }
+      ).send({});
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        ...feb28Challenge,
+        date: new Date(Date.UTC(2028, 1, 29)).toISOString(),
+        originalReleaseDate: feb28UtcMidnight.toISOString()
       });
     });
   });
@@ -184,7 +253,8 @@ describe('/daily-coding-challenge', () => {
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({
         ...todaysChallenge,
-        date: todaysChallenge.date.toISOString()
+        date: todaysChallenge.date.toISOString(),
+        originalReleaseDate: todaysChallenge.date.toISOString()
       });
     });
 
@@ -199,6 +269,21 @@ describe('/daily-coding-challenge', () => {
       expect(res.body).toEqual({
         type: 'error',
         message: 'Challenge not found.'
+      });
+    });
+
+    it("should loop back to last year's challenge on the same month/day, with today's real date in the response", async () => {
+      vi.setSystemTime(addDays(todayUsCentral, 365));
+
+      const res = await superRequest('/daily-coding-challenge/today', {
+        method: 'GET'
+      }).send({});
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        ...todaysChallenge,
+        date: new Date(Date.UTC(2026, 9, 2)).toISOString(),
+        originalReleaseDate: todaysChallenge.date.toISOString()
       });
     });
   });
@@ -244,12 +329,14 @@ describe('/daily-coding-challenge', () => {
           id: todaysChallenge.id,
           challengeNumber: todaysChallenge.challengeNumber,
           date: todaysChallenge.date.toISOString(),
+          originalReleaseDate: todaysChallenge.date.toISOString(),
           title: todaysChallenge.title
         },
         {
           id: yesterdaysChallenge.id,
           challengeNumber: yesterdaysChallenge.challengeNumber,
           date: yesterdaysChallenge.date.toISOString(),
+          originalReleaseDate: yesterdaysChallenge.date.toISOString(),
           title: yesterdaysChallenge.title
         }
       ];
@@ -271,6 +358,7 @@ describe('/daily-coding-challenge', () => {
           id: yesterdaysChallenge.id,
           challengeNumber: yesterdaysChallenge.challengeNumber,
           date: yesterdaysChallenge.date.toISOString(),
+          originalReleaseDate: yesterdaysChallenge.date.toISOString(),
           title: yesterdaysChallenge.title
         }
       ];
@@ -290,6 +378,36 @@ describe('/daily-coding-challenge', () => {
         message: 'No challenges found.'
       });
     });
+
+    it('should return looped challenges for the same month/day a year later', async () => {
+      vi.setSystemTime(addDays(todayUsCentral, 365));
+
+      const res = await superRequest('/daily-coding-challenge/month/2026-10', {
+        method: 'GET'
+      }).send({});
+
+      // Should include looped versions of yesterday's and today's challenges,
+      // but not tomorrow's (its looped date would still be in the future)
+      const expectedResponse = [
+        {
+          id: todaysChallenge.id,
+          challengeNumber: todaysChallenge.challengeNumber,
+          date: new Date(Date.UTC(2026, 9, 2)).toISOString(),
+          originalReleaseDate: todaysChallenge.date.toISOString(),
+          title: todaysChallenge.title
+        },
+        {
+          id: yesterdaysChallenge.id,
+          challengeNumber: yesterdaysChallenge.challengeNumber,
+          date: new Date(Date.UTC(2026, 9, 1)).toISOString(),
+          originalReleaseDate: yesterdaysChallenge.date.toISOString(),
+          title: yesterdaysChallenge.title
+        }
+      ];
+
+      expect(res.body).toEqual(expectedResponse);
+      expect(res.status).toBe(200);
+    });
   });
 
   describe('GET /daily-coding-challenge/all', () => {
@@ -303,7 +421,7 @@ describe('/daily-coding-challenge', () => {
       await fastifyTestInstance.prisma.dailyCodingChallenges.deleteMany();
     });
 
-    it('should return { _id, date, challengeNumber, title } for all challenges up to today US Central', async () => {
+    it('should return { _id, date, originalReleaseDate, challengeNumber, title } for all challenges up to today US Central', async () => {
       const res = await superRequest('/daily-coding-challenge/all', {
         method: 'GET'
       }).send({});
@@ -317,12 +435,14 @@ describe('/daily-coding-challenge', () => {
           id: todaysChallenge.id,
           challengeNumber: todaysChallenge.challengeNumber,
           date: todaysChallenge.date.toISOString(),
+          originalReleaseDate: todaysChallenge.date.toISOString(),
           title: todaysChallenge.title
         },
         {
           id: yesterdaysChallenge.id,
           challengeNumber: yesterdaysChallenge.challengeNumber,
           date: yesterdaysChallenge.date.toISOString(),
+          originalReleaseDate: yesterdaysChallenge.date.toISOString(),
           title: yesterdaysChallenge.title
         }
       ];
@@ -343,6 +463,59 @@ describe('/daily-coding-challenge', () => {
         type: 'error',
         message: 'No challenges found.'
       });
+    });
+
+    it('should include both the original and looped occurrences once a full cycle has passed', async () => {
+      vi.setSystemTime(addDays(todayUsCentral, 365));
+
+      const res = await superRequest('/daily-coding-challenge/all', {
+        method: 'GET'
+      }).send({});
+
+      expect(res.status).toBe(200);
+
+      // The 3 original entries, plus looped entries for today's and yesterday's
+      // challenges (tomorrow's looped date is still in the future)
+      const expectedResponse = [
+        {
+          id: todaysChallenge.id,
+          challengeNumber: todaysChallenge.challengeNumber,
+          date: new Date(Date.UTC(2026, 9, 2)).toISOString(),
+          originalReleaseDate: todaysChallenge.date.toISOString(),
+          title: todaysChallenge.title
+        },
+        {
+          id: yesterdaysChallenge.id,
+          challengeNumber: yesterdaysChallenge.challengeNumber,
+          date: new Date(Date.UTC(2026, 9, 1)).toISOString(),
+          originalReleaseDate: yesterdaysChallenge.date.toISOString(),
+          title: yesterdaysChallenge.title
+        },
+        {
+          id: tomorrowsChallenge.id,
+          challengeNumber: tomorrowsChallenge.challengeNumber,
+          date: tomorrowsChallenge.date.toISOString(),
+          originalReleaseDate: tomorrowsChallenge.date.toISOString(),
+          title: tomorrowsChallenge.title
+        },
+        {
+          id: todaysChallenge.id,
+          challengeNumber: todaysChallenge.challengeNumber,
+          date: todaysChallenge.date.toISOString(),
+          originalReleaseDate: todaysChallenge.date.toISOString(),
+          title: todaysChallenge.title
+        },
+        {
+          id: yesterdaysChallenge.id,
+          challengeNumber: yesterdaysChallenge.challengeNumber,
+          date: yesterdaysChallenge.date.toISOString(),
+          originalReleaseDate: yesterdaysChallenge.date.toISOString(),
+          title: yesterdaysChallenge.title
+        }
+      ];
+
+      expect(res.body).toHaveLength(5);
+      expect(res.body).toEqual(expectedResponse);
     });
   });
 

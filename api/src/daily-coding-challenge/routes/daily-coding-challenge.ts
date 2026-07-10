@@ -4,7 +4,10 @@ import * as schemas from '../schemas/index.js';
 import {
   getNowUsCentral,
   getUtcMidnight,
-  dateStringToUtcMidnight
+  dateStringToUtcMidnight,
+  getSourceDate,
+  getChallengesInRange,
+  FIRST_CHALLENGE_DATE
 } from '../utils/helpers.js';
 
 /**
@@ -46,14 +49,22 @@ export const dailyCodingChallengeRoutes: FastifyPluginCallbackTypebox = (
           });
         }
 
+        if (parsedDate > getUtcMidnight(getNowUsCentral())) {
+          logger.warn({ date: parsedDate }, 'Challenge not found for date');
+          return reply
+            .status(404)
+            .send({ type: 'error', message: 'Challenge not found.' });
+        }
+
+        const sourceDate = getSourceDate(parsedDate);
+
         const challenge = await fastify.prisma.dailyCodingChallenges.findFirst({
           where: {
-            date: parsedDate
+            date: sourceDate
           }
         });
 
-        // don't return challenges > today US Central
-        if (!challenge || challenge.date > getUtcMidnight(getNowUsCentral())) {
+        if (!challenge) {
           logger.warn({ date: parsedDate }, 'Challenge not found for date');
           return reply
             .status(404)
@@ -62,7 +73,8 @@ export const dailyCodingChallengeRoutes: FastifyPluginCallbackTypebox = (
 
         return reply.send({
           ...challenge,
-          date: challenge.date.toISOString()
+          date: parsedDate.toISOString(),
+          originalReleaseDate: sourceDate.toISOString()
         });
       } catch (error) {
         logger.error(error, 'Failed to get daily coding challenge.');
@@ -83,12 +95,13 @@ export const dailyCodingChallengeRoutes: FastifyPluginCallbackTypebox = (
       logger.info("Received request for today's daily coding challenge");
 
       const today = getUtcMidnight(getNowUsCentral());
+      const sourceDate = getSourceDate(today);
 
       try {
         const todaysChallenge =
           await fastify.prisma.dailyCodingChallenges.findFirst({
             where: {
-              date: today
+              date: sourceDate
             }
           });
 
@@ -101,7 +114,8 @@ export const dailyCodingChallengeRoutes: FastifyPluginCallbackTypebox = (
 
         return reply.send({
           ...todaysChallenge,
-          date: todaysChallenge.date.toISOString()
+          date: today.toISOString(),
+          originalReleaseDate: sourceDate.toISOString()
         });
       } catch (error) {
         logger.error(error, "Failed to get today's daily coding challenge.");
@@ -142,27 +156,29 @@ export const dailyCodingChallengeRoutes: FastifyPluginCallbackTypebox = (
         }
 
         const monthStart = new Date(Date.UTC(parsedYear, parsedMonth - 1, 1));
-        const monthEnd = new Date(Date.UTC(parsedYear, parsedMonth, 1));
+        // day 0 of next month = last day of this month
+        const monthEnd = new Date(Date.UTC(parsedYear, parsedMonth, 0));
         const todayUsCentral = getUtcMidnight(getNowUsCentral());
 
-        const challenges = await fastify.prisma.dailyCodingChallenges.findMany({
-          where: {
-            date: {
-              gte: monthStart,
-              lt: monthEnd,
-              lte: todayUsCentral
+        const rangeStart =
+          monthStart > FIRST_CHALLENGE_DATE ? monthStart : FIRST_CHALLENGE_DATE;
+        const rangeEnd = monthEnd < todayUsCentral ? monthEnd : todayUsCentral;
+
+        const sourceChallenges =
+          await fastify.prisma.dailyCodingChallenges.findMany({
+            select: {
+              id: true,
+              challengeNumber: true,
+              date: true,
+              title: true
             }
-          },
-          orderBy: {
-            date: 'desc'
-          },
-          select: {
-            id: true,
-            challengeNumber: true,
-            date: true,
-            title: true
-          }
-        });
+          });
+
+        const challenges = getChallengesInRange(
+          rangeStart,
+          rangeEnd,
+          sourceChallenges
+        );
 
         if (!challenges || challenges.length === 0) {
           logger.warn({ month }, 'No challenges found for month');
@@ -173,7 +189,8 @@ export const dailyCodingChallengeRoutes: FastifyPluginCallbackTypebox = (
 
         const response = challenges.map(challenge => ({
           ...challenge,
-          date: challenge.date.toISOString()
+          date: challenge.date.toISOString(),
+          originalReleaseDate: challenge.originalReleaseDate.toISOString()
         }));
 
         return reply.send(response);
@@ -198,17 +215,8 @@ export const dailyCodingChallengeRoutes: FastifyPluginCallbackTypebox = (
       const today = getUtcMidnight(getNowUsCentral());
 
       try {
-        const allChallenges =
+        const sourceChallenges =
           await fastify.prisma.dailyCodingChallenges.findMany({
-            // only where date <= today US Central
-            where: {
-              date: {
-                lte: today
-              }
-            },
-            orderBy: {
-              date: 'desc'
-            },
             select: {
               id: true,
               challengeNumber: true,
@@ -216,6 +224,12 @@ export const dailyCodingChallengeRoutes: FastifyPluginCallbackTypebox = (
               title: true
             }
           });
+
+        const allChallenges = getChallengesInRange(
+          FIRST_CHALLENGE_DATE,
+          today,
+          sourceChallenges
+        );
 
         if (!allChallenges || allChallenges.length === 0) {
           logger.warn({ date: today }, 'No challenges found.');
@@ -226,7 +240,8 @@ export const dailyCodingChallengeRoutes: FastifyPluginCallbackTypebox = (
 
         const response = allChallenges.map(challenge => ({
           ...challenge,
-          date: challenge.date.toISOString()
+          date: challenge.date.toISOString(),
+          originalReleaseDate: challenge.originalReleaseDate.toISOString()
         }));
 
         return reply.send(response);
